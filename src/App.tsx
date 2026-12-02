@@ -120,7 +120,7 @@ export function App() {
     <div className="app">
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
-          <img src="/icon-192.png" alt="" />
+          <img src="icon-192.png" alt="" />
           StudyTracker
         </div>
         {ROUTES.map((r) => (
