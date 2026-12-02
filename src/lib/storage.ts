@@ -12,9 +12,19 @@ export const defaultState = (): State => ({
   subjects: [],
   sessions: [],
   active: null,
-  goals: { dailyMin: 180, weeklyMin: 1260 },
-  settings: { theme: 'system', reminderEnabled: false, reminderTime: '19:00', notifyGoal: true },
+  goals: { dailyMin: 180, weeklyMin: 1260, gpaTarget: null },
+  settings: {
+    theme: 'system',
+    reminderEnabled: false,
+    reminderTime: '19:00',
+    notifyGoal: true,
+    pomodoro: { focusMin: 25, breakMin: 5, longBreakMin: 15, longEvery: 4 },
+  },
   groups: [],
+  modules: [],
+  todos: [],
+  timetable: [],
+  semesters: [],
   meta: { goalNotifiedDay: null, reminderDay: null, weeklyNotifiedWeek: null },
 });
 
@@ -31,9 +41,13 @@ export function parseState(raw: string | null): State {
     ...p,
     profile: { ...d.profile, ...p.profile },
     goals: { ...d.goals, ...p.goals },
-    settings: { ...d.settings, ...p.settings },
+    settings: { ...d.settings, ...p.settings, pomodoro: { ...d.settings.pomodoro, ...p.settings?.pomodoro } },
     meta: { ...d.meta, ...p.meta },
     groups: Array.isArray(p.groups) ? p.groups : [],
+    modules: Array.isArray(p.modules) ? p.modules : [],
+    todos: Array.isArray(p.todos) ? p.todos : [],
+    timetable: Array.isArray(p.timetable) ? p.timetable : [],
+    semesters: Array.isArray(p.semesters) ? p.semesters : [],
   };
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useDayTotals, useNow, useStore } from './store.tsx';
 import { activeSegments, dayKey, formatClock, formatDuration, segmentsMs, sumRange, weekStart } from './lib/time.ts';
 import { notify } from './lib/notify.ts';
+import { pomodoroTick } from './lib/timer.ts';
 import { Icon } from './components/Icon.tsx';
 import { Avatar } from './components/ui.tsx';
 import { FocusPill, FocusScreen } from './components/FocusScreen.tsx';
@@ -10,11 +11,15 @@ import { Stats } from './pages/Stats.tsx';
 import { Calendar } from './pages/Calendar.tsx';
 import { Groups } from './pages/Groups.tsx';
 import { Profile } from './pages/Profile.tsx';
+import { Modules } from './pages/Modules.tsx';
+import { Timetable } from './pages/Timetable.tsx';
 
 const ROUTES = [
   { id: 'home', label: 'Today', icon: 'home' },
-  { id: 'stats', label: 'Summary', icon: 'chart' },
+  { id: 'timetable', label: 'Timetable', icon: 'clock' },
+  { id: 'modules', label: 'Modules', icon: 'book' },
   { id: 'calendar', label: 'Calendar', icon: 'calendar' },
+  { id: 'stats', label: 'Summary', icon: 'chart' },
   { id: 'groups', label: 'Groups', icon: 'users' },
   { id: 'profile', label: 'Profile', icon: 'person' },
 ] as const;
@@ -85,6 +90,14 @@ function useBackground() {
     alert('Time to study', 'You haven’t logged any study time today. A short session keeps your streak alive.');
   }, [now]); // eslint-disable-line
 
+  // Pomodoro: end the focus block on time (also catches up after the app was closed).
+  useEffect(() => {
+    if (!a?.pomodoro || a.runningSince == null) return;
+    if (now - a.runningSince < state.settings.pomodoro.focusMin * 60_000) return;
+    update((s) => pomodoroTick(s, Date.now()));
+    alert('Focus block done 🍅', 'Time for a break.');
+  }, [now]); // eslint-disable-line
+
   useEffect(() => {
     if (!a || running || !a.breakTargetMin || a.breakSince == null) return;
     if (now - a.breakSince >= a.breakTargetMin * 60_000 && breakAlerted.current !== a.breakSince) {
@@ -140,6 +153,8 @@ export function App() {
         {route === 'home' && <Home go={go} openFocus={() => setFocusHidden(false)} />}
         {route === 'stats' && <Stats />}
         {route === 'calendar' && <Calendar />}
+        {route === 'timetable' && <Timetable />}
+        {route === 'modules' && <Modules openFocus={() => setFocusHidden(false)} />}
         {route === 'groups' && <Groups />}
         {route === 'profile' && <Profile />}
       </main>
@@ -148,7 +163,7 @@ export function App() {
       {a && focusHidden && <FocusPill onOpen={() => setFocusHidden(false)} />}
 
       <nav className="tabbar glass" aria-label="Main">
-        {ROUTES.map((r) => (
+        {ROUTES.filter((r) => r.id !== 'profile' && r.id !== 'groups').map((r) => (
           <a key={r.id} href={'#/' + r.id} className="tab" aria-current={route === r.id ? 'page' : undefined}>
             <span className="tab-icon">
               <Icon name={r.icon} size={22} />

@@ -134,6 +134,9 @@ export function Stats() {
     <div className="page">
       <header className="nav-header">
         <h1 className="t-large">Summary</h1>
+        <a href="#/groups" className="btn btn-small groups-link">
+          <Icon name="users" size={16} /> Groups
+        </a>
       </header>
 
       <Segmented

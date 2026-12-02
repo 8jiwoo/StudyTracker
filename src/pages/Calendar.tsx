@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useDayTotals, useNow, useStore, useStreak } from '../store.tsx';
-import { activeSegments, addDays, addMonths, dayKey, daysInMonth, formatDuration, formatTime, monthStart, parseDay, segmentsMs, sumRange, weekStart } from '../lib/time.ts';
+import { addDays, addMonths, dayKey, daysInMonth, formatDuration, formatTime, monthStart, parseDay, sumRange, weekStart } from '../lib/time.ts';
+import { typeInfo } from '../lib/grades.ts';
+import { deadlines, ModuleCode } from './Modules.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { EmptyState, Group } from '../components/ui.tsx';
+import { Group } from '../components/ui.tsx';
+import { DayTimeline, useDaySummary, useStudyItems } from '../components/DayTimeline.tsx';
 
 /** Intensity level 0–4 relative to the daily goal (sequential, one hue). */
 function level(ms: number, goalMs: number) {
@@ -10,6 +13,12 @@ function level(ms: number, goalMs: number) {
   const r = ms / Math.max(goalMs, 3_600_000);
   return r < 0.25 ? 1 : r < 0.6 ? 2 : r < 1 ? 3 : 4;
 }
+
+/** YPT cell time: "3:05". */
+const hm = (ms: number) => {
+  const m = Math.floor(ms / 60_000);
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+};
 
 export function Calendar() {
   const { state } = useStore();
@@ -25,23 +34,21 @@ export function Calendar() {
   const count = Math.ceil((((parseDay(month).getDay() + 6) % 7) + daysInMonth(month)) / 7) * 7;
   const cells = Array.from({ length: count }, (_, i) => addDays(first, i));
   const monthTotal = sumRange(totals, month, daysInMonth(month));
-  const studied = (k: string) => (totals.get(k) ?? 0) >= 60_000;
-  const studiedDays = cells.filter((k) => k.startsWith(month.slice(0, 7)) && studied(k)).length;
+  const studiedDays = cells.filter((k) => k.startsWith(month.slice(0, 7)) && (totals.get(k) ?? 0) >= 60_000).length;
 
-  const daySessions = useMemo(() => {
-    const touches = (segs: [number, number][]) => segs.some(([a, b]) => dayKey(a) === selected || dayKey(b - 1) === selected);
-    const list = state.sessions
-      .filter((s) => touches(s.segments))
-      .map((s) => ({ id: s.id, subjectId: s.subjectId, start: s.segments[0][0], end: s.segments[s.segments.length - 1][1], ms: segmentsMs(s.segments), live: false }));
-    if (state.active) {
-      const segs = activeSegments(state.active, now);
-      if (segs.length && touches(segs)) list.push({ id: 'live', subjectId: state.active.subjectId, start: segs[0][0], end: now, ms: segmentsMs(segs), live: true });
-    }
-    return list.sort((a, b) => a.start - b.start);
-  }, [state.sessions, state.active, selected, now]);
+  const due = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof deadlines>>();
+    for (const d of deadlines(state.modules)) map.set(d.a.due!, [...(map.get(d.a.due!) ?? []), d]);
+    return map;
+  }, [state.modules]);
 
-  const weekdays = Array.from({ length: 7 }, (_, i) => parseDay(addDays(first, i)).toLocaleDateString([], { weekday: 'narrow' }));
-  const selDate = parseDay(selected);
+  const items = useStudyItems(state, now);
+  const day = useDaySummary(items, selected);
+
+  const weekdays = Array.from({ length: 7 }, (_, i) => parseDay(addDays(first, i)).toLocaleDateString([], { weekday: 'short' }));
+  const selTotal = totals.get(selected) ?? 0;
+  const selDue = due.get(selected) ?? [];
+  const studied = day.studied;
 
   return (
     <div className="page">
@@ -58,46 +65,53 @@ export function Calendar() {
       </header>
 
       <div className="cal-layout">
-        <section className="panel" aria-label="Month">
+        <section className="panel ycal" aria-label="Month">
           <div className="cal-head">
-            <div>
+            <button className="icon-btn filled" onClick={() => setMonth(addMonths(month, -1))} aria-label="Previous month">
+              <Icon name="left" size={18} />
+            </button>
+            <div className="ycal-title">
               <h2 className="t-title">{parseDay(month).toLocaleDateString([], { month: 'long', year: 'numeric' })}</h2>
               <span className="t-foot muted num">
                 {formatDuration(monthTotal)} · {studiedDays} day{studiedDays === 1 ? '' : 's'} studied
               </span>
             </div>
-            <div className="pager">
-              <button className="icon-btn filled" onClick={() => setMonth(addMonths(month, -1))} aria-label="Previous month">
-                <Icon name="left" size={18} />
-              </button>
-              <button className="icon-btn filled" onClick={() => setMonth(addMonths(month, 1))} disabled={addMonths(month, 1) > today} aria-label="Next month">
-                <Icon name="right" size={18} />
-              </button>
-            </div>
+            <button className="icon-btn filled" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month">
+              <Icon name="right" size={18} />
+            </button>
           </div>
 
-          <div className="cal-grid" role="grid" aria-label="Study calendar">
+          <div className="ycal-grid" role="grid" aria-label="Study calendar">
             {weekdays.map((w, i) => (
-              <span key={i} className="cal-wd" aria-hidden="true">
+              <span key={i} className={'cal-wd' + (i === 6 ? ' sun' : i === 5 ? ' sat' : '')} aria-hidden="true">
                 {w}
               </span>
             ))}
             {cells.map((k) => {
               const inMonth = k.startsWith(month.slice(0, 7));
               const ms = totals.get(k) ?? 0;
-              // Join consecutive studied days into a streak band (not across week rows).
-              const linkR = studied(k) && studied(addDays(k, 1)) && parseDay(k).getDay() !== 0;
+              const dues = due.get(k) ?? [];
               return (
                 <button
                   key={k}
                   role="gridcell"
-                  className={`cal-cell lv${level(ms, goalMs)}${inMonth ? '' : ' out'}${k === today ? ' today' : ''}${k === selected ? ' selected' : ''}${linkR ? ' link-r' : ''}`}
-                  disabled={k > today}
+                  className={`ycal-cell lv${level(ms, goalMs)}${inMonth ? '' : ' out'}${k === today ? ' today' : ''}${k === selected ? ' selected' : ''}${k > today ? ' future' : ''}`}
                   aria-selected={k === selected}
-                  aria-label={`${parseDay(k).toLocaleDateString([], { month: 'long', day: 'numeric' })}: ${formatDuration(ms)}`}
-                  onClick={() => setSelected(k)}
+                  aria-label={`${parseDay(k).toLocaleDateString([], { month: 'long', day: 'numeric' })}: ${formatDuration(ms)}${dues.length ? `, ${dues.length} due` : ''}`}
+                  onClick={() => {
+                    setSelected(k);
+                    if (!inMonth) setMonth(monthStart(k));
+                  }}
                 >
-                  {parseDay(k).getDate()}
+                  <span className="ycal-date">{parseDay(k).getDate()}</span>
+                  <span className="ycal-time num">{ms >= 60_000 ? hm(ms) : ''}</span>
+                  {dues.length > 0 && (
+                    <span className="ycal-dues" aria-hidden="true">
+                      {dues.slice(0, 3).map((d) => (
+                        <i key={d.a.id} style={{ background: d.module.color }} />
+                      ))}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -108,36 +122,53 @@ export function Calendar() {
               <span key={l} className={`legend-cell lv${l}`} />
             ))}
             <span>Goal met</span>
+            <span className="legend-due">
+              <i /> Deadline
+            </span>
           </div>
         </section>
 
-        <Group
-          title={selDate.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}
-          action={<span className="t-foot muted num" style={{ paddingRight: 16 }}>{formatDuration(totals.get(selected) ?? 0)}</span>}
-        >
-          {daySessions.length === 0 ? (
-            <EmptyState icon="calendar" title="No Sessions" body={selected === today ? 'Nothing recorded yet today.' : 'A rest day.'} />
-          ) : (
-            daySessions.map((s) => {
-              const sub = state.subjects.find((x) => x.id === s.subjectId);
-              return (
-                <div key={s.id} className="cell" style={{ '--inset': '32px' } as React.CSSProperties}>
-                  <span className="timeline-bar" style={{ background: sub?.color ?? 'var(--fill-3)' }} />
-                  <div className="cell-label">
-                    <span>
-                      {sub?.name ?? 'Deleted subject'}
-                      {s.live && <span className="badge">Live</span>}
-                    </span>
+        <div className="stack" style={{ gap: 32 }}>
+          <section className="panel" aria-label="Day detail">
+            <div className="ycal-dayhead">
+              <h2 className="t-title">{parseDay(selected).toLocaleDateString([], { weekday: 'short', month: 'long', day: 'numeric' })}</h2>
+              <span className="ycal-total num">{formatDuration(selTotal)}</span>
+            </div>
+            <div className="ycal-facts">
+              <div>
+                <span>Max focus</span>
+                <strong className="num">{studied ? formatDuration(day.maxFocus) : '–'}</strong>
+              </div>
+              <div>
+                <span>Started</span>
+                <strong className="num">{studied ? formatTime(day.first) : '–'}</strong>
+              </div>
+              <div>
+                <span>Finished</span>
+                <strong className="num">{studied ? (state.active && day.last >= now - 1000 ? 'Now' : formatTime(day.last)) : '–'}</strong>
+              </div>
+            </div>
+
+            <DayTimeline state={state} day={day} />
+          </section>
+
+          {selDue.length > 0 && (
+            <Group title="Due This Day">
+              {selDue.map(({ module, a }) => (
+                <div key={a.id} className="cell" style={{ '--inset': '84px' } as React.CSSProperties}>
+                  <ModuleCode m={module} />
+                  <span className="cell-label">
+                    <span className="truncate">{a.name}</span>
                     <span className="t-foot">
-                      {formatTime(s.start)} – {s.live ? 'now' : formatTime(s.end)}
+                      {typeInfo(a.type).label} · {a.weight}% of module
                     </span>
-                  </div>
-                  <span className="cell-value">{formatDuration(s.ms)}</span>
+                  </span>
+                  <span className="cell-value">{a.score != null ? `${a.score}/${a.outOf}` : ''}</span>
                 </div>
-              );
-            })
+              ))}
+            </Group>
           )}
-        </Group>
+        </div>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useDayTotals, useNow, useStore } from '../store.tsx';
 import { activeSegments, dayKey, formatClock, formatDuration, segmentsMs } from '../lib/time.ts';
-import { finishTimer, MIN_SESSION_MS, pauseTimer, resetTimer, resumeTimer } from '../lib/timer.ts';
+import { finishTimer, MIN_SESSION_MS, pauseTimer, pomodoroRound, resetTimer, resumeTimer } from '../lib/timer.ts';
 import { useSubjectToday } from '../pages/Home.tsx';
 import { Icon } from './Icon.tsx';
 import { Ring } from './ui.tsx';
@@ -74,8 +74,11 @@ export function FocusScreen({ onMinimize }: { onMinimize: () => void }) {
   };
   const setBreak = (m: number | null) => update((s) => (s.active ? { ...s, active: { ...s.active, breakTargetMin: m } } : s));
 
-  // Ring: daily goal while studying; break countdown while resting.
-  const ringValue = running ? (goalMs ? todayMs / goalMs : 0) : target ? breakMs / target : 0;
+  // Pomodoro: countdown of the current focus block.
+  const focusMs = state.settings.pomodoro.focusMin * 60_000;
+  const pomoLeft = a.pomodoro && running ? Math.max(0, focusMs - (now - a.runningSince!)) : null;
+  // Ring: focus block (pomodoro) or daily goal while studying; break countdown while resting.
+  const ringValue = pomoLeft != null ? 1 - pomoLeft / focusMs : running ? (goalMs ? todayMs / goalMs : 0) : target ? breakMs / target : 0;
 
   return (
     <div className={'focus' + (running ? ' running' : ' resting')} style={{ '--c': color } as React.CSSProperties} role="dialog" aria-modal="true" aria-label="Study session">
@@ -97,7 +100,7 @@ export function FocusScreen({ onMinimize }: { onMinimize: () => void }) {
             <span className="focus-status">
               {running ? (
                 <>
-                  <span className="pulse" style={{ background: color }} /> Studying
+                  <span className="pulse" style={{ background: color }} /> {a.pomodoro ? `Focus · Round ${pomodoroRound(state)}` : 'Studying'}
                 </>
               ) : (
                 <>
@@ -105,7 +108,7 @@ export function FocusScreen({ onMinimize }: { onMinimize: () => void }) {
                 </>
               )}
             </span>
-            <span className="focus-digits">{formatClock(subjectToday)}</span>
+            <span className="focus-digits">{formatClock(pomoLeft ?? subjectToday)}</span>
             <span className="focus-sub">
               Session {formatClock(sittingMs)} · Today {formatDuration(todayMs)}
             </span>

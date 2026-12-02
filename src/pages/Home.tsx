@@ -1,19 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useDayTotals, useNow, useStore, useStreak } from '../store.tsx';
-import { activeSegments, addDays, addToDays, dayKey, formatClock, formatDuration, parseDay, sumRange, weekStart } from '../lib/time.ts';
-import { startTimer, uid } from '../lib/timer.ts';
+import { activeSegments, addToDays, dayKey, formatClock, formatDuration, segmentsMs } from '../lib/time.ts';
+import { pomodoroRound, startTimer, uid } from '../lib/timer.ts';
+import { fmtPct, gradeFor, moduleStats } from '../lib/grades.ts';
 import { Icon } from '../components/Icon.tsx';
-import { BarChart } from '../components/BarChart.tsx';
-import { Group, ProgressBar, Ring } from '../components/ui.tsx';
-import { COLORS, SubjectEditor } from '../components/Subjects.tsx';
+import { Avatar, Group, Ring } from '../components/ui.tsx';
+import { DayTimeline, useDaySummary, useStudyItems } from '../components/DayTimeline.tsx';
+import { ClassCell, classesOn, weekdayIndex } from './Timetable.tsx';
+import { deadlines, dueLabel, ModuleCode, withModuleSubject } from './Modules.tsx';
 import type { Segment } from '../types.ts';
-
-const QUICK = [
-  { name: 'Math', icon: '📐' },
-  { name: 'English', icon: '📖' },
-  { name: 'Science', icon: '🧪' },
-  { name: 'Coding', icon: '💻' },
-];
 
 /** Today's study time per subject (committed + live). */
 export function useSubjectToday(now: number) {
@@ -39,30 +34,13 @@ function greeting(h: number) {
 }
 
 export function Home({ go, openFocus }: { go: (r: string) => void; openFocus: () => void }) {
-  const { state, update } = useStore();
-  const a = state.active;
-  const now = useNow(a ? 1000 : 30_000);
-  const totals = useDayTotals(now);
-  const streak = useStreak(now);
+  const { state } = useStore();
+  const now = useNow(state.active ? 1000 : 30_000);
   const today = dayKey(now);
-  const todayMs = totals.get(today) ?? 0;
-  const weekMs = sumRange(totals, weekStart(today), 7);
-  const bySubject = useSubjectToday(now);
-  const [adding, setAdding] = useState(false);
-  const goalMs = state.goals.dailyMin * 60_000;
-  const weekGoalMs = state.goals.weeklyMin * 60_000;
-  const pct = goalMs ? todayMs / goalMs : 0;
   const name = state.profile.name.trim();
-
-  const week = Array.from({ length: 7 }, (_, i) => {
-    const k = addDays(weekStart(today), i);
-    const d = parseDay(k);
-    const v = totals.get(k) ?? 0;
-    return { key: k, label: d.toLocaleDateString([], { weekday: 'narrow' }), value: v, muted: k > today, tip: `${d.toLocaleDateString([], { weekday: 'long' })} · ${formatDuration(v)}` };
-  });
-
-  const quickAdd = (q: (typeof QUICK)[number], i: number) =>
-    update((s) => ({ ...s, subjects: [...s.subjects, { id: uid(), name: q.name, icon: q.icon, color: COLORS[(i * 3 + 6) % COLORS.length] }] }));
+  const classes = classesOn(state.timetable, weekdayIndex(now));
+  const items = useStudyItems(state, now);
+  const day = useDaySummary(items, today);
 
   return (
     <div className="page">
@@ -74,123 +52,268 @@ export function Home({ go, openFocus }: { go: (r: string) => void; openFocus: ()
             {name && `, ${name}`}
           </h1>
         </div>
+        <a href="#/profile" className="header-avatar" aria-label="Profile and settings">
+          <Avatar emoji={state.profile.avatar} color={state.profile.avatarColor} photo={state.profile.photo} size={40} />
+        </a>
       </header>
 
       <div className="home-grid">
         <div className="home-main">
-          <section className="today" aria-label="Today">
-            <div className="today-ring">
-              <Ring value={pct} color={pct >= 1 ? 'var(--green)' : 'var(--accent)'} stroke={11} />
-              <div className="today-ring-inner">
-                <strong className="num">{Math.min(999, Math.round(pct * 100))}%</strong>
-                <span>of {formatDuration(goalMs)}</span>
-              </div>
-            </div>
-            <div className="today-text">
-              <span className="t-foot muted">Studied today</span>
-              <span className="today-digits">{formatClock(todayMs)}</span>
-              <span className="t-sub muted">
-                <span className="streak">
-                  <Icon name="flame" size={14} fill />
-                  {streak.current}
-                </span>{' '}
-                day streak
-                {goalMs > todayMs && <> · {formatDuration(goalMs - todayMs)} to go</>}
-              </span>
-            </div>
-          </section>
-
-          {state.subjects.length === 0 ? (
-            <div className="group-body onboard">
-              <h2 className="t-title">What are you studying?</h2>
-              <p className="muted t-sub">Add a subject, then tap play to start the timer.</p>
-              <div className="chips">
-                {QUICK.map((q, i) => (
-                  <button key={q.name} className="chip" onClick={() => quickAdd(q, i)}>
-                    {q.icon} {q.name}
-                  </button>
-                ))}
-                <button className="chip" onClick={() => setAdding(true)}>
-                  <Icon name="plus" size={14} /> Custom
-                </button>
-              </div>
-            </div>
-          ) : (
-            <Group title="Subjects" big>
-              {state.subjects.map((s) => {
-                const ms = bySubject.get(s.id) ?? 0;
-                const isActive = a?.subjectId === s.id;
-                const running = isActive && a?.runningSince != null;
-                return (
-                  <button
-                    key={s.id}
-                    className={'cell subject-cell' + (isActive ? ' active' : '')}
-                    style={{ '--c': s.color } as React.CSSProperties}
-                    disabled={!!a && !isActive}
-                    onClick={() => (isActive ? openFocus() : update((st) => startTimer(st, s.id, Date.now())))}
-                    aria-label={isActive ? `Open ${s.name} timer` : `Start studying ${s.name}`}
-                  >
-                    <span className="play">
-                      <Icon name={running ? 'pause' : 'play'} size={18} fill />
-                    </span>
-                    <span className="cell-label">
-                      <span className="t-headline">
-                        {s.icon && <span aria-hidden="true">{s.icon} </span>}
-                        {s.name}
-                      </span>
-                      {isActive && <span className={'t-foot live' + (running ? '' : ' rest')}>{running ? 'Studying now' : 'On break'}</span>}
-                    </span>
-                    <span className={'subject-time' + (ms ? '' : ' zero')}>{formatClock(ms)}</span>
-                  </button>
-                );
-              })}
-              {!a && (
-                <button className="cell action" onClick={() => setAdding(true)}>
-                  <Icon name="plus" size={18} /> Add Subject
-                </button>
-              )}
-            </Group>
-          )}
+          <Pomodoro now={now} openFocus={openFocus} />
+          <StudyNotebook now={now} day={day} />
         </div>
 
         <div className="home-side">
-          <Group title="Goals">
-            <div className="cell goal-cell">
-              <div className="row between">
-                <span>Today</span>
-                <span className="cell-value t-sub">
-                  {formatDuration(todayMs)} of {formatDuration(goalMs)}
-                </span>
-              </div>
-              <ProgressBar value={pct} color={pct >= 1 ? 'var(--green)' : undefined} />
-            </div>
-            <div className="cell goal-cell">
-              <div className="row between">
-                <span>This week</span>
-                <span className="cell-value t-sub">
-                  {formatDuration(weekMs)} of {formatDuration(weekGoalMs)}
-                </span>
-              </div>
-              <ProgressBar value={weekGoalMs ? weekMs / weekGoalMs : 0} color={weekGoalMs && weekMs >= weekGoalMs ? 'var(--green)' : undefined} />
-            </div>
-          </Group>
-
           <Group
-            title="This Week"
+            title="Today's Classes"
             action={
-              <button className="link" onClick={() => go('stats')}>
-                Show More <Icon name="right" size={14} />
+              <button className="link" onClick={() => go('timetable')}>
+                Timetable <Icon name="right" size={14} />
               </button>
             }
           >
-            <div className="panel">
-              <BarChart title="Study time this week" data={week} height={120} activeKey={today} reference={goalMs || undefined} referenceLabel="Goal" />
-            </div>
+            {classes.length === 0 ? (
+              <p className="cell muted t-sub">{state.timetable.length ? 'No classes today.' : 'Add your timetable to see today’s classes here.'}</p>
+            ) : (
+              classes.map((c) => <ClassCell key={c.id} c={c} state={state} now={now} />)
+            )}
           </Group>
+
+          <ModulesGlance today={today} go={go} />
+
         </div>
       </div>
-
-      {adding && <SubjectEditor open subject={null} onClose={() => setAdding(false)} />}
     </div>
+  );
+}
+
+/** Pick a module (or subject), pick a focus length, start. Shows live progress once running. */
+function Pomodoro({ now, openFocus }: { now: number; openFocus: () => void }) {
+  const { state, update } = useStore();
+  const a = state.active;
+  const p = state.settings.pomodoro;
+  const totals = useDayTotals(now);
+  const streak = useStreak(now);
+  const todayMs = totals.get(dayKey(now)) ?? 0;
+  const goalMs = state.goals.dailyMin * 60_000;
+  const linked = new Set(state.modules.map((m) => m.subjectId));
+  const options = [
+    ...state.modules.map((m) => ({ value: 'm:' + m.id, label: `${m.code} — ${m.name}` })),
+    ...state.subjects.filter((s) => !linked.has(s.id)).map((s) => ({ value: 's:' + s.id, label: `${s.icon ? s.icon + ' ' : ''}${s.name}` })),
+  ];
+  const [pick, setPick] = useState(options[0]?.value ?? '');
+  const choice = options.some((o) => o.value === pick) ? pick : (options[0]?.value ?? '');
+
+  const start = (pomodoro: boolean) => {
+    if (!choice) return;
+    const newId = uid();
+    const t = Date.now();
+    update((st) => {
+      const [kind, id] = [choice.slice(0, 1), choice.slice(2)];
+      if (kind === 's') return startTimer(st, id, t, pomodoro);
+      const [next, sid] = withModuleSubject(st, id, newId);
+      return startTimer(next, sid, t, pomodoro);
+    });
+  };
+  const setFocus = (m: number) => update((s) => ({ ...s, settings: { ...s.settings, pomodoro: { ...s.settings.pomodoro, focusMin: m } } }));
+
+  // Live view while a session runs.
+  if (a) {
+    const sub = state.subjects.find((s) => s.id === a.subjectId);
+    const running = a.runningSince != null;
+    const focusMs = p.focusMin * 60_000;
+    const left = a.pomodoro && running ? focusMs - (now - a.runningSince!) : null;
+    const breakLeft = !running && a.breakTargetMin && a.breakSince != null ? a.breakTargetMin * 60_000 - (now - a.breakSince) : null;
+    const value = left != null ? 1 - left / focusMs : breakLeft != null ? 1 - breakLeft / (a.breakTargetMin! * 60_000) : goalMs ? todayMs / goalMs : 0;
+    return (
+      <section className="panel pomo" aria-label="Timer">
+        <button className="pomo-dial" onClick={openFocus} aria-label="Open timer">
+          <Ring value={value} color={running ? (sub?.color ?? 'var(--accent)') : 'var(--orange)'} stroke={6} />
+          <span className="pomo-dial-inner">
+            <span className="t-foot muted">{running ? (a.pomodoro ? `Focus · Round ${pomodoroRound(state)}` : 'Studying') : 'On break'}</span>
+            <strong className="pomo-digits num">{formatClock(Math.abs(left ?? breakLeft ?? segmentsMs(activeSegments(a, now))))}</strong>
+            <span className="t-foot muted truncate">{sub?.name}</span>
+          </span>
+        </button>
+        <button className="btn btn-primary btn-block" onClick={openFocus}>
+          Open Timer
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="panel pomo" aria-label="Pomodoro">
+      <div className="pomo-dial">
+        <Ring value={goalMs ? todayMs / goalMs : 0} color="var(--accent)" stroke={6} />
+        <span className="pomo-dial-inner">
+          <span className="t-foot muted">Pomodoro</span>
+          <strong className="pomo-digits num">{String(p.focusMin).padStart(2, '0')}:00</strong>
+          <span className="t-foot muted num">
+            Today {formatDuration(todayMs)} / {formatDuration(goalMs)}
+          </span>
+        </span>
+      </div>
+      <div className="pomo-controls">
+        {options.length === 0 ? (
+          <p className="t-sub muted" style={{ textAlign: 'center' }}>
+            Add a module (or a subject in Profile) to start studying.
+          </p>
+        ) : (
+          <select className="input" value={choice} onChange={(e) => setPick(e.target.value)} aria-label="What are you studying?">
+            {options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        )}
+        <div className="chips" role="group" aria-label="Focus length" style={{ justifyContent: 'center' }}>
+          {[25, 45, 50].map((m) => (
+            <button key={m} className="chip" aria-pressed={p.focusMin === m} onClick={() => setFocus(m)}>
+              {m} min
+            </button>
+          ))}
+        </div>
+        <button className="btn btn-primary btn-block" disabled={!choice} onClick={() => start(true)}>
+          <Icon name="play" size={18} fill /> Start Focus
+        </button>
+        <button className="link" style={{ alignSelf: 'center' }} disabled={!choice} onClick={() => start(false)}>
+          Or use a stopwatch (no fixed length)
+        </button>
+        <span className="t-foot muted" style={{ textAlign: 'center' }}>
+          <span className="streak">
+            <Icon name="flame" size={12} fill /> {streak.current} day streak
+          </span>{' '}
+          · {p.breakMin} min breaks, {p.longBreakMin} min after every {p.longEvery}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * YPT-style planner: each module/subject with today's time and its to-dos on the left,
+ * the 10-minute study grid for the whole day on the right.
+ */
+function StudyNotebook({ now, day }: { now: number; day: ReturnType<typeof useDaySummary> }) {
+  const { state, update } = useStore();
+  const [text, setText] = useState('');
+  const [moduleId, setModuleId] = useState('');
+  const timeOf = new Map(day.bySubject);
+  const total = day.bySubject.reduce((t, [, ms]) => t + ms, 0);
+  const linked = new Set(state.modules.map((m) => m.subjectId));
+  const rows = [
+    ...state.modules.map((m) => ({ key: m.id, color: m.color, name: m.code, title: m.name, ms: (m.subjectId && timeOf.get(m.subjectId)) || 0, todos: state.todos.filter((t) => t.moduleId === m.id) })),
+    ...state.subjects
+      .filter((s) => !linked.has(s.id) && timeOf.has(s.id))
+      .map((s) => ({ key: s.id, color: s.color, name: s.name, title: '', ms: timeOf.get(s.id)!, todos: [] as typeof state.todos })),
+  ];
+  const loose = state.todos.filter((t) => !t.moduleId || !state.modules.some((m) => m.id === t.moduleId));
+  if (loose.length) rows.push({ key: 'other', color: 'var(--label-3)', name: 'Other', title: '', ms: 0, todos: loose });
+
+  const add = () => {
+    const t = text.trim();
+    if (!t) return;
+    const todo = { id: uid(), text: t, done: false, moduleId: moduleId || null, due: null, createdAt: Date.now() };
+    update((s) => ({ ...s, todos: [...s.todos, todo] }));
+    setText('');
+  };
+  const toggle = (id: string) => update((s) => ({ ...s, todos: s.todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)) }));
+  const remove = (id: string) => update((s) => ({ ...s, todos: s.todos.filter((t) => t.id !== id) }));
+
+  return (
+    <section className="panel notebook" aria-label="Study planner">
+      <header className="nb-head">
+        <strong>{new Date(now).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric' })}</strong>
+        <strong className="num">{`${Math.floor(total / 3_600_000)}H ${Math.floor((total % 3_600_000) / 60_000)}M`}</strong>
+      </header>
+      <div className="nb-body">
+        <div className="nb-list">
+          {rows.map((r) => (
+            <div key={r.key} className="nb-subject">
+              <div className="nb-subject-head" title={r.title}>
+                <span className="nb-bar" style={{ background: r.color }} />
+                <span className="truncate">{r.name}</span>
+                <span className="num nb-time">{formatClock(r.ms)}</span>
+              </div>
+              {r.todos.map((t) => (
+                <div key={t.id} className={'nb-todo todo' + (t.done ? ' done' : '')}>
+                  <button className="todo-check" role="checkbox" aria-checked={t.done} aria-label={t.text} onClick={() => toggle(t.id)}>
+                    {t.done && <Icon name="check" size={12} />}
+                  </button>
+                  <span className="todo-text">{t.text}</span>
+                  <button className="icon-btn todo-del" onClick={() => remove(t.id)} aria-label={`Delete ${t.text}`}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ))}
+          <form
+            className="nb-add"
+            onSubmit={(e) => {
+              e.preventDefault();
+              add();
+            }}
+          >
+            <Icon name="plus" size={16} />
+            <input className="input-bare" placeholder="To-do" maxLength={120} value={text} onChange={(e) => setText(e.target.value)} aria-label="New to-do" />
+            {state.modules.length > 0 && (
+              <select className="select plain" value={moduleId} onChange={(e) => setModuleId(e.target.value)} aria-label="Module for this to-do">
+                <option value="">Other</option>
+                {state.modules.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.code}
+                  </option>
+                ))}
+              </select>
+            )}
+          </form>
+        </div>
+        <div className="nb-grid">
+          <DayTimeline state={state} day={day} nowHour={new Date(now).getHours()} compact />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ModulesGlance({ today, go }: { today: string; go: (r: string) => void }) {
+  const { state } = useStore();
+  const next = deadlines(state.modules).filter(({ a }) => a.score == null && a.due! >= today);
+  return (
+    <Group
+      title="Modules"
+      action={
+        <button className="link" onClick={() => go('modules')}>
+          All <Icon name="right" size={14} />
+        </button>
+      }
+    >
+      {state.modules.length === 0 ? (
+        <button className="cell action" onClick={() => go('modules')}>
+          <Icon name="plus" size={18} /> Add Your Modules
+        </button>
+      ) : (
+        state.modules.map((m) => {
+          const c = moduleStats(m).current;
+          const d = next.find((x) => x.module.id === m.id);
+          return (
+            <button key={m.id} className="cell" style={{ '--inset': '84px' } as React.CSSProperties} onClick={() => go('modules')}>
+              <ModuleCode m={m} />
+              <span className="cell-label">
+                <span className="truncate">{m.name}</span>
+                <span className={'t-foot' + (d?.a.due === today ? ' due-today' : '')}>{d ? `${d.a.name} · ${dueLabel(d.a.due!, today)}` : 'Nothing due'}</span>
+              </span>
+              <span className="module-grade">
+                <strong>{c == null ? '—' : gradeFor(c).grade}</strong>
+                <span className="t-foot muted num">{c == null ? '' : fmtPct(c) + '%'}</span>
+              </span>
+            </button>
+          );
+        })
+      )}
+    </Group>
   );
 }
