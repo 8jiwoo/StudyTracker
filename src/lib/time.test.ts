@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addToDays, dayKey, formatClock, formatDuration, blocksForDay, hourlyForDay, streaks, weekStart } from './time.ts';
+import { addToDays, dayKey, formatClock, formatDuration, hourSpans, hourlyForDay, streaks, weekStart } from './time.ts';
 import { finishTimer, pauseTimer, resumeTimer, startTimer } from './timer.ts';
 import { defaultState, parseState } from './storage.ts';
 
@@ -64,20 +64,13 @@ test('storage: fills defaults, rejects garbage', () => {
   assert.equal(dayKey(at('2026-01-05', 12)), '2026-01-05');
 });
 
-test("blocksForDay picks the main subject per 10-minute block", () => {
-  const base = new Date(2026, 11, 2, 9, 0).getTime();
-  const min = 60_000;
-  const blocks = blocksForDay(
-    [
-      { subjectId: 'math', segments: [[base, base + 14 * min]] },
-      { subjectId: 'eng', segments: [[base + 14 * min, base + 20 * min]] },
-    ],
-    '2026-12-02',
-  );
-  assert.equal(blocks.length, 144);
-  assert.equal(blocks[54], 'math'); // 09:00–09:10
-  assert.equal(blocks[55], 'eng'); // 09:10–09:20: eng 6 min beats math 4 min
-  assert.equal(blocks[56], null);
+test('hourSpans places study at exact minutes, split across hours', () => {
+  const base = new Date(2026, 11, 2, 9, 50).getTime();
+  const rows = hourSpans([{ subjectId: 'math', segments: [[base, base + 25 * 60_000]] }], '2026-12-02');
+  assert.equal(rows.length, 24);
+  assert.deepEqual(rows[9], [{ subjectId: 'math', from: 50, to: 60 }]);
+  assert.deepEqual(rows[10], [{ subjectId: 'math', from: 0, to: 15 }]);
+  assert.equal(rows[11].length, 0);
 });
 
 test('pomodoro ends the focus block on time and picks short/long breaks', async () => {

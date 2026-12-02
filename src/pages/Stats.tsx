@@ -8,6 +8,7 @@ import type { Segment } from '../types.ts';
 import { BarChart, type Bar } from '../components/BarChart.tsx';
 import { EmptyState, Group, Segmented } from '../components/ui.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { StatsSwitch } from './Calendar.tsx';
 import { SubjectDot } from '../components/Subjects.tsx';
 
 type Period = 'day' | 'week' | 'month';
@@ -117,9 +118,7 @@ export function Stats() {
   if (state.sessions.length === 0 && !state.active) {
     return (
       <div className="page">
-        <header className="nav-header">
-          <h1 className="t-large">Summary</h1>
-        </header>
+        <StatsSwitch current="stats" />
         <div className="group-body">
           <EmptyState icon="chart" title="No Study Time Yet" body="Finish your first session to see daily, weekly and monthly trends here." />
         </div>
@@ -132,6 +131,7 @@ export function Stats() {
 
   return (
     <div className="page">
+      <StatsSwitch current="stats" />
       <header className="nav-header">
         <h1 className="t-large">Summary</h1>
         <a href="#/groups" className="btn btn-small groups-link">

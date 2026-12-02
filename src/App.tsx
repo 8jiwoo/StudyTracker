@@ -13,9 +13,11 @@ import { Groups } from './pages/Groups.tsx';
 import { Profile } from './pages/Profile.tsx';
 import { Modules } from './pages/Modules.tsx';
 import { Timetable } from './pages/Timetable.tsx';
+import { Planner } from './pages/Planner.tsx';
 
 const ROUTES = [
   { id: 'home', label: 'Today', icon: 'home' },
+  { id: 'planner', label: 'Planner', icon: 'grid' },
   { id: 'timetable', label: 'Timetable', icon: 'clock' },
   { id: 'modules', label: 'Modules', icon: 'book' },
   { id: 'calendar', label: 'Calendar', icon: 'calendar' },
@@ -26,8 +28,17 @@ const ROUTES = [
 
 type Route = (typeof ROUTES)[number]['id'];
 
+/** Phone tab bar: five tabs. Calendar and Summary share "Stats"; Groups opens from Summary, Profile from Today. */
+const TABS: { id: Route; label: string; icon: string; also: Route[] }[] = [
+  { id: 'home', label: 'Today', icon: 'home', also: ['home', 'profile'] },
+  { id: 'planner', label: 'Planner', icon: 'grid', also: ['planner'] },
+  { id: 'timetable', label: 'Timetable', icon: 'clock', also: ['timetable'] },
+  { id: 'modules', label: 'Modules', icon: 'book', also: ['modules'] },
+  { id: 'calendar', label: 'Stats', icon: 'chart', also: ['calendar', 'stats', 'groups'] },
+];
+
 const readRoute = (): Route => {
-  const r = location.hash.replace('#/', '');
+  const r = location.hash.replace('#/', '').split('/')[0];
   return (ROUTES.some((x) => x.id === r) ? r : 'home') as Route;
 };
 
@@ -49,7 +60,7 @@ function useBackground() {
     const apply = () => {
       const dark = t === 'dark' || (t === 'system' && mq.matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-      document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', dark ? '#0b0b0d' : '#f2f2f7'));
+      document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', dark ? '#000000' : '#ffffff'));
     };
     apply();
     mq.addEventListener('change', apply);
@@ -153,6 +164,7 @@ export function App() {
         {route === 'home' && <Home go={go} openFocus={() => setFocusHidden(false)} />}
         {route === 'stats' && <Stats />}
         {route === 'calendar' && <Calendar />}
+        {route === 'planner' && <Planner />}
         {route === 'timetable' && <Timetable />}
         {route === 'modules' && <Modules openFocus={() => setFocusHidden(false)} />}
         {route === 'groups' && <Groups />}
@@ -163,8 +175,8 @@ export function App() {
       {a && focusHidden && <FocusPill onOpen={() => setFocusHidden(false)} />}
 
       <nav className="tabbar glass" aria-label="Main">
-        {ROUTES.filter((r) => r.id !== 'profile' && r.id !== 'groups').map((r) => (
-          <a key={r.id} href={'#/' + r.id} className="tab" aria-current={route === r.id ? 'page' : undefined}>
+        {TABS.map((r) => (
+          <a key={r.id} href={'#/' + r.id} className="tab" aria-current={r.also.includes(route) ? 'page' : undefined}>
             <span className="tab-icon">
               <Icon name={r.icon} size={22} />
               {r.id === 'home' && live}

@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react';
 import { useDayTotals, useNow, useStore, useStreak } from '../store.tsx';
 import { addDays, addMonths, dayKey, daysInMonth, formatDuration, formatTime, monthStart, parseDay, sumRange, weekStart } from '../lib/time.ts';
 import { typeInfo } from '../lib/grades.ts';
-import { deadlines, ModuleCode } from './Modules.tsx';
+import { deadlines } from './Modules.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { Group } from '../components/ui.tsx';
-import { DayTimeline, useDaySummary, useStudyItems } from '../components/DayTimeline.tsx';
+import { Segmented } from '../components/ui.tsx';
+import { useDaySummary, useStudyItems } from '../components/DayTimeline.tsx';
 
 /** Intensity level 0–4 relative to the daily goal (sequential, one hue). */
 function level(ms: number, goalMs: number) {
@@ -19,6 +19,22 @@ const hm = (ms: number) => {
   const m = Math.floor(ms / 60_000);
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 };
+
+/** Calendar ↔ Summary switch (they share one tab on phones). */
+export function StatsSwitch({ current }: { current: 'calendar' | 'stats' }) {
+  return (
+    <Segmented
+      full
+      label="Stats view"
+      value={current}
+      onChange={(v) => (location.hash = '#/' + v)}
+      options={[
+        { value: 'calendar', label: 'Calendar' },
+        { value: 'stats', label: 'Summary' },
+      ]}
+    />
+  );
+}
 
 export function Calendar() {
   const { state } = useStore();
@@ -44,46 +60,48 @@ export function Calendar() {
 
   const items = useStudyItems(state, now);
   const day = useDaySummary(items, selected);
-
-  const weekdays = Array.from({ length: 7 }, (_, i) => parseDay(addDays(first, i)).toLocaleDateString([], { weekday: 'short' }));
-  const selTotal = totals.get(selected) ?? 0;
+  const weekdays = Array.from({ length: 7 }, (_, i) => parseDay(addDays(first, i)).toLocaleDateString([], { weekday: 'narrow' }));
   const selDue = due.get(selected) ?? [];
-  const studied = day.studied;
+  const subject = (id: string) => state.subjects.find((s) => s.id === id);
 
   return (
     <div className="page">
-      <header className="nav-header">
-        <div>
-          <span className="eyebrow">
-            <span className="streak">
-              <Icon name="flame" size={13} fill /> {streak.current} day streak
-            </span>{' '}
-            · best {streak.longest}
-          </span>
-          <h1 className="t-large">Calendar</h1>
-        </div>
-      </header>
+      <StatsSwitch current="calendar" />
 
       <div className="cal-layout">
-        <section className="panel ycal" aria-label="Month">
-          <div className="cal-head">
-            <button className="icon-btn filled" onClick={() => setMonth(addMonths(month, -1))} aria-label="Previous month">
-              <Icon name="left" size={18} />
-            </button>
-            <div className="ycal-title">
-              <h2 className="t-title">{parseDay(month).toLocaleDateString([], { month: 'long', year: 'numeric' })}</h2>
+        <section aria-label="Month">
+          <div className="acal-head">
+            <div>
+              <h1 className="t-large">{parseDay(month).toLocaleDateString([], { month: 'long' })}</h1>
               <span className="t-foot muted num">
-                {formatDuration(monthTotal)} · {studiedDays} day{studiedDays === 1 ? '' : 's'} studied
+                {parseDay(month).getFullYear()} · {formatDuration(monthTotal)} · {studiedDays} day{studiedDays === 1 ? '' : 's'} ·{' '}
+                <span className="streak">
+                  <Icon name="flame" size={11} fill /> {streak.current}
+                </span>
               </span>
             </div>
-            <button className="icon-btn filled" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month">
-              <Icon name="right" size={18} />
-            </button>
+            <div className="row" style={{ gap: 4 }}>
+              <button className="icon-btn" onClick={() => setMonth(addMonths(month, -1))} aria-label="Previous month">
+                <Icon name="left" size={20} />
+              </button>
+              <button
+                className="link"
+                onClick={() => {
+                  setMonth(monthStart(today));
+                  setSelected(today);
+                }}
+              >
+                Today
+              </button>
+              <button className="icon-btn" onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month">
+                <Icon name="right" size={20} />
+              </button>
+            </div>
           </div>
 
-          <div className="ycal-grid" role="grid" aria-label="Study calendar">
+          <div className="acal" role="grid" aria-label="Study calendar">
             {weekdays.map((w, i) => (
-              <span key={i} className={'cal-wd' + (i === 6 ? ' sun' : i === 5 ? ' sat' : '')} aria-hidden="true">
+              <span key={i} className={'acal-wd' + (i >= 5 ? ' weekend' : '')} aria-hidden="true">
                 {w}
               </span>
             ))}
@@ -95,7 +113,7 @@ export function Calendar() {
                 <button
                   key={k}
                   role="gridcell"
-                  className={`ycal-cell lv${level(ms, goalMs)}${inMonth ? '' : ' out'}${k === today ? ' today' : ''}${k === selected ? ' selected' : ''}${k > today ? ' future' : ''}`}
+                  className={`acal-cell${inMonth ? '' : ' out'}${k === today ? ' today' : ''}${k === selected ? ' selected' : ''}`}
                   aria-selected={k === selected}
                   aria-label={`${parseDay(k).toLocaleDateString([], { month: 'long', day: 'numeric' })}: ${formatDuration(ms)}${dues.length ? `, ${dues.length} due` : ''}`}
                   onClick={() => {
@@ -103,10 +121,10 @@ export function Calendar() {
                     if (!inMonth) setMonth(monthStart(k));
                   }}
                 >
-                  <span className="ycal-date">{parseDay(k).getDate()}</span>
-                  <span className="ycal-time num">{ms >= 60_000 ? hm(ms) : ''}</span>
+                  <span className="acal-date">{parseDay(k).getDate()}</span>
+                  {ms >= 60_000 && <span className={`acal-time num lv${level(ms, goalMs)}`}>{hm(ms)}</span>}
                   {dues.length > 0 && (
-                    <span className="ycal-dues" aria-hidden="true">
+                    <span className="acal-dues" aria-hidden="true">
                       {dues.slice(0, 3).map((d) => (
                         <i key={d.a.id} style={{ background: d.module.color }} />
                       ))}
@@ -116,59 +134,55 @@ export function Calendar() {
               );
             })}
           </div>
-          <div className="legend" aria-hidden="true">
-            <span>Less</span>
-            {[0, 1, 2, 3, 4].map((l) => (
-              <span key={l} className={`legend-cell lv${l}`} />
-            ))}
-            <span>Goal met</span>
-            <span className="legend-due">
-              <i /> Deadline
-            </span>
-          </div>
         </section>
 
-        <div className="stack" style={{ gap: 32 }}>
-          <section className="panel" aria-label="Day detail">
-            <div className="ycal-dayhead">
-              <h2 className="t-title">{parseDay(selected).toLocaleDateString([], { weekday: 'short', month: 'long', day: 'numeric' })}</h2>
-              <span className="ycal-total num">{formatDuration(selTotal)}</span>
+        <section className="acal-day" aria-label="Day detail">
+          <div className="acal-day-head">
+            <h2 className="t-title">{parseDay(selected).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+            <strong className="num">{formatDuration(totals.get(selected) ?? 0)}</strong>
+          </div>
+          <dl className="acal-facts">
+            <div>
+              <dt>Max focus</dt>
+              <dd className="num">{day.studied ? formatDuration(day.maxFocus) : '–'}</dd>
             </div>
-            <div className="ycal-facts">
-              <div>
-                <span>Max focus</span>
-                <strong className="num">{studied ? formatDuration(day.maxFocus) : '–'}</strong>
-              </div>
-              <div>
-                <span>Started</span>
-                <strong className="num">{studied ? formatTime(day.first) : '–'}</strong>
-              </div>
-              <div>
-                <span>Finished</span>
-                <strong className="num">{studied ? (state.active && day.last >= now - 1000 ? 'Now' : formatTime(day.last)) : '–'}</strong>
-              </div>
+            <div>
+              <dt>Started</dt>
+              <dd className="num">{day.studied ? formatTime(day.first) : '–'}</dd>
             </div>
+            <div>
+              <dt>Finished</dt>
+              <dd className="num">{day.studied ? (state.active && day.last >= now - 1000 ? 'Now' : formatTime(day.last)) : '–'}</dd>
+            </div>
+          </dl>
 
-            <DayTimeline state={state} day={day} />
-          </section>
-
-          {selDue.length > 0 && (
-            <Group title="Due This Day">
-              {selDue.map(({ module, a }) => (
-                <div key={a.id} className="cell" style={{ '--inset': '84px' } as React.CSSProperties}>
-                  <ModuleCode m={module} />
-                  <span className="cell-label">
-                    <span className="truncate">{a.name}</span>
-                    <span className="t-foot">
-                      {typeInfo(a.type).label} · {a.weight}% of module
-                    </span>
-                  </span>
-                  <span className="cell-value">{a.score != null ? `${a.score}/${a.outOf}` : ''}</span>
-                </div>
-              ))}
-            </Group>
+          <ul className="acal-list">
+            {day.bySubject.map(([id, ms]) => (
+              <li key={id}>
+                <span className="acal-bar" style={{ background: subject(id)?.color ?? 'var(--label-3)' }} />
+                <span className="truncate">{subject(id)?.name ?? 'Deleted subject'}</span>
+                <span className="muted num">{formatDuration(ms)}</span>
+              </li>
+            ))}
+            {selDue.map(({ module, a }) => (
+              <li key={a.id}>
+                <span className="acal-bar due" style={{ background: module.color }} />
+                <span className="truncate">
+                  {a.name} <span className="muted">· {module.code}</span>
+                </span>
+                <span className="muted">
+                  {typeInfo(a.type).label} · {a.weight}%
+                </span>
+              </li>
+            ))}
+            {!day.studied && selDue.length === 0 && <li className="muted">{selected > today ? 'Nothing due.' : 'No study recorded.'}</li>}
+          </ul>
+          {selected <= today && (
+            <a className="link" href={'#/planner/' + selected}>
+              Open study log <Icon name="right" size={14} />
+            </a>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

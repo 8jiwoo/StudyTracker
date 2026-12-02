@@ -138,33 +138,32 @@ export function formatTime(ts: number): string {
 export { DAY };
 
 
+/** Study inside one clock hour, in minutes from the top of the hour (from < to <= 60). */
+export type HourSpan = { subjectId: string; from: number; to: number };
+
 /**
- * YPT-style day timeline: 144 ten-minute blocks (24 rows × 6). Each block holds the subject
- * studied most within it, or null. Uses local wall-clock minutes, so DST days still get 144 cells.
+ * YPT-style day log: for each of the 24 local hours, the exact minutes studied and by which subject.
+ * Uses wall-clock hours, so DST days still render 24 rows.
  */
-export function blocksForDay(items: { subjectId: string; segments: Segment[] }[], key: string): (string | null)[] {
+export function hourSpans(items: { subjectId: string; segments: Segment[] }[], key: string): HourSpan[][] {
   const day = parseDay(key);
   const dayStart = day.getTime();
   const dayEnd = parseDay(addDays(key, 1)).getTime();
-  const acc: Map<string, number>[] = Array.from({ length: 144 }, () => new Map());
+  const rows: HourSpan[][] = Array.from({ length: 24 }, () => []);
   for (const { subjectId, segments } of items) {
     for (const [s, e] of segments) {
       let t = Math.max(s, dayStart);
       const end = Math.min(e, dayEnd);
       while (t < end) {
         const d = new Date(t);
-        const i = Math.min(143, Math.floor((d.getHours() * 60 + d.getMinutes()) / 10));
-        const stop = Math.min(end, new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, (i + 1) * 10).getTime());
-        const m = acc[i];
-        m.set(subjectId, (m.get(subjectId) ?? 0) + (stop - t));
+        const h = d.getHours();
+        const nextHour = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h + 1).getTime();
+        const stop = Math.min(end, nextHour);
+        const from = d.getMinutes() + d.getSeconds() / 60 + d.getMilliseconds() / 60_000;
+        rows[h].push({ subjectId, from, to: Math.min(60, from + (stop - t) / 60_000) });
         t = Math.max(stop, t + 1);
       }
     }
   }
-  return acc.map((m) => {
-    let best: string | null = null;
-    let bestMs = 0;
-    for (const [id, ms] of m) if (ms > bestMs) [best, bestMs] = [id, ms];
-    return best;
-  });
+  return rows;
 }
